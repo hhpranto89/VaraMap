@@ -1,0 +1,6 @@
+{
+  "name": "Dhaka Fare Tracker",
+  "description": "Calculate and compare government-aligned and reference fares across Dhaka for buses, CNG, E-rickshaw, bike, taxi/ride-share, and rickshaw using Google Maps and monthly synced GitHub JSON tariffs.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
