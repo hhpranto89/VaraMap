@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import { Loader2, MapPin, Search, X } from 'lucide-react';
-import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
+import {
+  useAutocompleteSuggestions,
+  type PlaceSuggestion,
+} from '../hooks/useAutocompleteSuggestions';
 import { isInsideDhakaBounds } from '../lib/fareEngine';
-import { reportIfGmpQuotaError } from '../lib/gmpQuota';
 import { UI_COPY } from '../lib/i18n';
-import type { Language, LocationPoint } from '../types/fares';
+import type { FaresConfig, Language, LocationPoint } from '../types/fares';
 
 interface PlaceInputProps {
   id: string;
@@ -15,6 +16,7 @@ interface PlaceInputProps {
   markerColor?: string;
   value: LocationPoint | null;
   lang: Language;
+  fares?: FaresConfig | null;
   compact?: boolean;
   bare?: boolean;
   autoFocus?: boolean;
@@ -30,6 +32,7 @@ export function PlaceInput({
   markerColor,
   value,
   lang,
+  fares = null,
   compact = false,
   bare = false,
   autoFocus = false,
@@ -37,11 +40,9 @@ export function PlaceInput({
   onOutOfBounds,
 }: PlaceInputProps) {
   const copy = UI_COPY[lang];
-  const placesLib = useMapsLibrary('places');
 
   const [inputValue, setInputValue] = useState(value?.label ?? '');
   const [isOpen, setIsOpen] = useState(false);
-  const [fetchingDetails, setFetchingDetails] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,58 +67,33 @@ export function PlaceInput({
   const { suggestions, isLoading, error, retry, resetSession } = useAutocompleteSuggestions(
     inputValue,
     lang,
-    queryEnabled
+    queryEnabled,
+    fares
   );
 
   const handleSelectSuggestion = useCallback(
-    async (suggestion: google.maps.places.AutocompleteSuggestion) => {
-      if (!placesLib || !suggestion.placePrediction) return;
-      const prediction = suggestion.placePrediction;
-      const place = prediction.toPlace();
-      setFetchingDetails(true);
-
-      try {
-        await place.fetchFields({
-          fields: ['displayName', 'formattedAddress', 'location', 'id'],
-        });
-
-        const loc = place.location;
-        if (!loc) throw new Error('Selected place has no coordinates.');
-
-        const lat = typeof loc.lat === 'function' ? loc.lat() : (loc as unknown as number);
-        const lng = typeof loc.lng === 'function' ? loc.lng() : (loc as unknown as number);
-
-        if (!isInsideDhakaBounds(lat, lng)) {
-          onOutOfBounds?.();
-          setIsOpen(false);
-          resetSession();
-          return;
-        }
-
-        const displayName =
-          place.displayName || prediction.mainText?.text || prediction.text.text || 'Dhaka location';
-
-        const point: LocationPoint = {
-          lat,
-          lng,
-          label: displayName,
-          placeId: place.id ?? prediction.placeId,
-          address: place.formattedAddress ?? prediction.text.text,
-          source: 'place',
-        };
-
-        setInputValue(displayName);
+    (suggestion: PlaceSuggestion) => {
+      if (!isInsideDhakaBounds(suggestion.lat, suggestion.lng)) {
+        onOutOfBounds?.();
         setIsOpen(false);
-        onSelect(point);
         resetSession();
-      } catch (err) {
-        reportIfGmpQuotaError(err);
-        console.error('Place detail fetch failed:', err);
-      } finally {
-        setFetchingDetails(false);
+        return;
       }
+
+      const point: LocationPoint = {
+        lat: suggestion.lat,
+        lng: suggestion.lng,
+        label: suggestion.mainText,
+        address: suggestion.secondaryText,
+        source: suggestion.source === 'local-stop' ? 'chart' : 'place',
+      };
+
+      setInputValue(suggestion.mainText);
+      setIsOpen(false);
+      onSelect(point);
+      resetSession();
     },
-    [placesLib, onSelect, onOutOfBounds, resetSession]
+    [onSelect, onOutOfBounds, resetSession]
   );
 
   const handleClear = () => {
@@ -182,13 +158,13 @@ export function PlaceInput({
           }
         />
 
-        {(isLoading || fetchingDetails) && (
+        {isLoading && (
           <Loader2
             className="absolute right-2 h-3.5 w-3.5 animate-spin text-[#1A73E8]"
             aria-label="Loading"
           />
         )}
-        {!isLoading && !fetchingDetails && inputValue && (
+        {!isLoading && inputValue && (
           <button
             type="button"
             onClick={handleClear}
@@ -224,31 +200,34 @@ export function PlaceInput({
 
           {suggestions.length > 0 && (
             <ul role="listbox" className="divide-y divide-[#F1F3F4]">
-              {suggestions.map((suggestion) => {
-                const pred = suggestion.placePrediction;
-                if (!pred) return null;
-                const main = pred.mainText?.text || pred.text.text;
-                const secondary = pred.secondaryText?.text;
-                return (
-                  <li key={pred.placeId || pred.text.text} role="option">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleSelectSuggestion(suggestion);
-                      }}
-                      className="flex min-h-[42px] w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[#F1F3F4]"
-                    >
-                      <MapPin className="h-4 w-4 shrink-0 text-[#5F6368]" aria-hidden="true" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium text-[#111827]">{main}</div>
-                        {secondary && (
-                          <div className="truncate text-[11px] text-[#5F6368]">{secondary}</div>
-                        )}
+              {suggestions.map((suggestion) => (
+                <li key={suggestion.id} role="option">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSuggestion(suggestion)}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[#F1F3F4]"
+                  >
+                    <MapPin
+                      className={`h-4 w-4 shrink-0 ${
+                        suggestion.source === 'local-stop'
+                          ? 'text-[#0D6B53]'
+                          : 'text-[#5F6368]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13px] font-medium text-[#111827]">
+                        {suggestion.mainText}
                       </div>
-                    </button>
-                  </li>
-                );
-              })}
+                      {suggestion.secondaryText && (
+                        <div className="truncate text-[11px] text-[#5F6368]">
+                          {suggestion.secondaryText}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                </li>
+              ))}
             </ul>
           )}
         </div>

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { APIProvider } from '@vis.gl/react-google-maps';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -43,14 +42,12 @@ import {
   matchMetroTrip,
 } from './lib/fareEngine';
 import { syncFaresTariff } from './lib/fareSync';
-import { GMP_QUOTA_EVENT } from './lib/gmpQuota';
 import { formatCurrency, formatDhakaDate, formatNum, UI_COPY } from './lib/i18n';
 import { buildTripKey } from './lib/routeCache';
 import type {
   CachedTariffRecord,
   CompletedTripSummary,
   FeederChoice,
-  GoogleTransitOption,
   Language,
   LocationPoint,
   RouteGeometryData,
@@ -60,8 +57,6 @@ import type {
 
 type AppRoute = 'calculator' | 'routes' | 'fares' | 'admin' | 'about';
 type SheetSnap = 'peek' | 'half' | 'full';
-
-const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) ?? '';
 
 function getInitialRoute(): AppRoute {
   const path = window.location.pathname.replace(/\/+$/, '');
@@ -85,7 +80,6 @@ function getInitialLang(): Language {
 export default function App() {
   const [route, setRoute] = useState<AppRoute>(getInitialRoute);
   const [lang, setLang] = useState<Language>(getInitialLang);
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   // Tariff JSON sync state
@@ -124,12 +118,6 @@ export default function App() {
   const [selectedConnectedId, setSelectedConnectedId] = useState<string | null>(null);
   const [feederChoice, setFeederChoice] = useState<FeederChoice>('auto');
 
-  // Live Google Maps Transit results (strictly in React memory, never cached persistently)
-  const [googleTransitOptions, setGoogleTransitOptions] = useState<GoogleTransitOption[]>([]);
-  const [isLoadingTransit, setIsLoadingTransit] = useState(false);
-  const [selectedGoogleTransitId, setSelectedGoogleTransitId] = useState<string | null>(null);
-  const [transitDepartureTime, setTransitDepartureTime] = useState<Date | null>(null);
-
   // Live ride tracking state
   const [isTracking, setIsTracking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -160,12 +148,6 @@ export default function App() {
     const onPopState = () => setRoute(getInitialRoute());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  useEffect(() => {
-    const onQuota = () => setQuotaExceeded(true);
-    window.addEventListener(GMP_QUOTA_EVENT, onQuota);
-    return () => window.removeEventListener(GMP_QUOTA_EVENT, onQuota);
   }, []);
 
   // Auto-dismiss transient toast notices after 4s
@@ -263,16 +245,6 @@ export default function App() {
     []
   );
 
-  const handleGoogleTransitLoaded = useCallback(
-    (_tripKey: string, options: GoogleTransitOption[]) => {
-      setGoogleTransitOptions(options);
-      setSelectedGoogleTransitId((prev) =>
-        prev && options.some((o) => o.id === prev) ? prev : null
-      );
-    },
-    []
-  );
-
   useEffect(() => {
     if (!origin || !destination) {
       setRoutesByGroup({});
@@ -280,17 +252,12 @@ export default function App() {
       setRouteError(null);
       setIsLoadingRoutes(false);
       setSelectedConnectedId(null);
-      setGoogleTransitOptions([]);
-      setSelectedGoogleTransitId(null);
-      setIsLoadingTransit(false);
       return;
     }
     const nextKey = buildTripKey(origin, destination);
     if (activeTripKey && activeTripKey !== nextKey) {
       setRoutesByGroup({});
       setSelectedConnectedId(null);
-      setGoogleTransitOptions([]);
-      setSelectedGoogleTransitId(null);
     }
   }, [origin, destination, activeTripKey]);
 
@@ -369,8 +336,6 @@ export default function App() {
     setDroppedPin(null);
     setPinMode('none');
     setSelectedConnectedId(null);
-    setSelectedGoogleTransitId(null);
-    setGoogleTransitOptions([]);
     setRoutesByGroup({});
   };
 
@@ -411,11 +376,6 @@ export default function App() {
     [connectedJourneys, selectedConnectedId]
   );
 
-  const activeGoogleTransitOption = useMemo(
-    () => googleTransitOptions.find((o) => o.id === selectedGoogleTransitId) ?? null,
-    [googleTransitOptions, selectedGoogleTransitId]
-  );
-
   const selectedFare =
     calculatedFares.find((f) => f.rule.id === selectedVehicleId) ?? calculatedFares[0] ?? null;
 
@@ -435,7 +395,6 @@ export default function App() {
   const handleSelectMetroJourney = useCallback(() => {
     const metroJourney = connectedJourneys.find((j) => j.id.startsWith('metro-'));
     if (metroJourney) {
-      setSelectedGoogleTransitId(null);
       setSelectedConnectedId(metroJourney.id);
     }
   }, [connectedJourneys]);
@@ -525,7 +484,6 @@ export default function App() {
     setTrackingVehicleId(vehicleId);
     setSelectedVehicleId(vehicleId);
     setSelectedConnectedId(null);
-    setSelectedGoogleTransitId(null);
     setDroppedPin(null);
     setPinMode('none');
     setIsTracking(true);
@@ -699,24 +657,7 @@ export default function App() {
   const showDirectionsHeader = directionsOpen || Boolean(destination);
 
   return (
-    <APIProvider apiKey={MAPS_API_KEY} libraries={['places', 'routes']} region="BD" language="en">
-      <div className="min-h-dvh bg-[#F6F8F9] text-[#111827]">
-        {quotaExceeded && (
-          <div className="fixed left-0 right-0 top-0 z-[60] border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-[11px] text-amber-900 shadow-sm">
-            <span>
-              Google Maps Platform quota reached. If you are the app owner, visit{' '}
-              <a
-                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-amber-950 underline"
-              >
-                maps developer site
-              </a>{' '}
-              for instructions to update your account.
-            </span>
-          </div>
-        )}
+    <div className="min-h-dvh bg-[#F6F8F9] text-[#111827]">
 
         {/* Google Maps style Navigation Drawer */}
         {menuOpen && (
@@ -933,9 +874,6 @@ export default function App() {
               activeRoutingGroup={activeRoutingGroup}
               matchedBusRoute={matchedBusRoute}
               activeConnectedJourney={activeConnectedJourney}
-              activeGoogleTransitOption={activeGoogleTransitOption}
-              transitDepartureTime={transitDepartureTime}
-              faresConfig={tariffRecord?.data ?? null}
               routesByGroup={routesByGroup}
               trackedPath={trackedPath}
               isTracking={isTracking}
@@ -949,19 +887,13 @@ export default function App() {
               onRoutesLoaded={handleRoutesLoaded}
               onRoutesLoadingChange={setIsLoadingRoutes}
               onRouteError={setRouteError}
-              onGoogleTransitLoaded={handleGoogleTransitLoaded}
-              onGoogleTransitLoadingChange={setIsLoadingTransit}
               onUserDragMap={() => setFollowUser(false)}
               retryNonce={retryNonce}
             />
 
             {/* Floating Top Search Pill OR Compact Directions Header */}
             {!isTracking && !showDirectionsHeader && (
-              <div
-                className={`fixed left-2.5 right-2.5 z-30 lg:left-3.5 lg:right-auto lg:w-[376px] ${
-                  quotaExceeded ? 'top-10' : 'top-2.5'
-                }`}
-              >
+              <div className="fixed left-2.5 right-2.5 top-2.5 z-30 lg:left-3.5 lg:right-auto lg:w-[376px]">
                 <div className="flex h-11 items-center gap-1 rounded-full border border-[#DADCE0] bg-white pl-1 pr-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.14)]">
                   <button
                     type="button"
@@ -977,6 +909,7 @@ export default function App() {
                     placeholder={copy.searchSinglePlaceholder}
                     value={destination}
                     lang={lang}
+                    fares={tariffRecord?.data ?? null}
                     bare
                     onSelect={handleSelectDestinationFromSingleBar}
                     onOutOfBounds={handleOutOfBounds}
@@ -995,11 +928,7 @@ export default function App() {
 
             {/* Compact Directions Strip (ONLY shown after selecting destination or tapping Directions FAB) */}
             {!isTracking && showDirectionsHeader && (
-              <div
-                className={`fixed left-2 right-2 z-30 overflow-visible rounded-2xl border border-[#DADCE0] bg-white shadow-[0_3px_14px_rgba(0,0,0,0.14)] lg:left-3.5 lg:right-auto lg:w-[388px] ${
-                  quotaExceeded ? 'top-10' : 'top-2'
-                }`}
-              >
+              <div className="fixed left-2 right-2 top-2 z-30 overflow-visible rounded-2xl border border-[#DADCE0] bg-white shadow-[0_3px_14px_rgba(0,0,0,0.14)] lg:left-3.5 lg:right-auto lg:w-[388px]">
                 <div className="flex items-start gap-1 p-2">
                   <button
                     type="button"
@@ -1020,6 +949,7 @@ export default function App() {
                         markerColor="#0D6B53"
                         value={origin}
                         lang={lang}
+                        fares={tariffRecord?.data ?? null}
                         compact
                         onSelect={(pt) => {
                           setOrigin(pt);
@@ -1051,6 +981,7 @@ export default function App() {
                         markerColor="#EA4335"
                         value={destination}
                         lang={lang}
+                        fares={tariffRecord?.data ?? null}
                         compact
                         autoFocus={!destination}
                         onSelect={(pt) => {
@@ -1095,15 +1026,6 @@ export default function App() {
                     <FareComparisonList
                       items={calculatedFares}
                       connectedJourneys={connectedJourneys}
-                      googleTransitOptions={googleTransitOptions}
-                      isLoadingTransit={isLoadingTransit}
-                      selectedGoogleTransitId={selectedGoogleTransitId}
-                      onSelectGoogleTransit={(id) => {
-                        setSelectedConnectedId(null);
-                        setSelectedGoogleTransitId(id);
-                      }}
-                      transitDepartureTime={transitDepartureTime}
-                      onChangeTransitDepartureTime={setTransitDepartureTime}
                       origin={origin}
                       destination={destination}
                       metroMatch={metroMatch}
@@ -1116,12 +1038,8 @@ export default function App() {
                       onSelectVehicle={(id) => {
                         setSelectedVehicleId(id);
                         setSelectedConnectedId(null);
-                        setSelectedGoogleTransitId(null);
                       }}
-                      onSelectConnected={(id) => {
-                        setSelectedGoogleTransitId(null);
-                        setSelectedConnectedId(id);
-                      }}
+                      onSelectConnected={(id) => setSelectedConnectedId(id)}
                       onSelectMetroJourney={handleSelectMetroJourney}
                       onStartTracking={handleStartTracking}
                       tariffRecord={tariffRecord}
@@ -1250,45 +1168,37 @@ export default function App() {
                       {selectedFare ? (
                         <>
                           <div className="truncate text-[13px] font-bold text-[#111827]">
-                            {activeGoogleTransitOption
-                              ? activeGoogleTransitOption.summaryLabel
-                              : activeConnectedJourney
-                                ? lang === 'bn'
-                                  ? activeConnectedJourney.titleBn
-                                  : activeConnectedJourney.title
-                                : lang === 'bn'
-                                  ? selectedFare.rule.nameBn
-                                  : selectedFare.rule.name}
+                            {activeConnectedJourney
+                              ? lang === 'bn'
+                                ? activeConnectedJourney.titleBn
+                                : activeConnectedJourney.title
+                              : lang === 'bn'
+                                ? selectedFare.rule.nameBn
+                                : selectedFare.rule.name}
                           </div>
                           <div className="truncate text-[11px] text-[#5F6368] tabular-nums">
                             {formatNum(
-                              activeGoogleTransitOption
-                                ? activeGoogleTransitOption.totalDistanceKm
-                                : activeConnectedJourney
-                                  ? activeConnectedJourney.totalDistanceKm
-                                  : selectedFare.distanceKm,
+                              activeConnectedJourney
+                                ? activeConnectedJourney.totalDistanceKm
+                                : selectedFare.distanceKm,
                               lang,
                               1
                             )}{' '}
                             {copy.distanceUnit} ·{' '}
                             {formatNum(
                               Math.round(
-                                activeGoogleTransitOption
-                                  ? activeGoogleTransitOption.totalDurationMin
-                                  : activeConnectedJourney
-                                    ? activeConnectedJourney.totalDurationMin
-                                    : selectedFare.durationMin
+                                activeConnectedJourney
+                                  ? activeConnectedJourney.totalDurationMin
+                                  : selectedFare.durationMin
                               ),
                               lang
                             )}{' '}
                             {copy.minUnit} ·{' '}
-                            {activeGoogleTransitOption
-                              ? copy.perPersonFare
-                              : activeConnectedJourney
-                                ? copy.maxTotalFare
-                                : selectedFare.rule.category === 'bus'
-                                  ? copy.perPersonFare
-                                  : copy.fullReserveFare}
+                            {activeConnectedJourney
+                              ? copy.maxTotalFare
+                              : selectedFare.rule.category === 'bus'
+                                ? copy.perPersonFare
+                                : copy.fullReserveFare}
                           </div>
                         </>
                       ) : (
@@ -1303,11 +1213,9 @@ export default function App() {
                         <div className="text-right">
                           <div className="font-mono text-lg font-bold leading-none text-[#0D6B53] tabular-nums">
                             {formatCurrency(
-                              activeGoogleTransitOption
-                                ? activeGoogleTransitOption.totalFare
-                                : activeConnectedJourney
-                                  ? activeConnectedJourney.totalFare
-                                  : selectedFare.fare,
+                              activeConnectedJourney
+                                ? activeConnectedJourney.totalFare
+                                : selectedFare.fare,
                               sym,
                               lang
                             )}
@@ -1335,15 +1243,6 @@ export default function App() {
                   <FareComparisonList
                     items={calculatedFares}
                     connectedJourneys={connectedJourneys}
-                    googleTransitOptions={googleTransitOptions}
-                    isLoadingTransit={isLoadingTransit}
-                    selectedGoogleTransitId={selectedGoogleTransitId}
-                    onSelectGoogleTransit={(id) => {
-                      setSelectedConnectedId(null);
-                      setSelectedGoogleTransitId(id);
-                    }}
-                    transitDepartureTime={transitDepartureTime}
-                    onChangeTransitDepartureTime={setTransitDepartureTime}
                     origin={origin}
                     destination={destination}
                     metroMatch={metroMatch}
@@ -1356,12 +1255,8 @@ export default function App() {
                     onSelectVehicle={(id) => {
                       setSelectedVehicleId(id);
                       setSelectedConnectedId(null);
-                      setSelectedGoogleTransitId(null);
                     }}
-                    onSelectConnected={(id) => {
-                      setSelectedGoogleTransitId(null);
-                      setSelectedConnectedId(id);
-                    }}
+                    onSelectConnected={(id) => setSelectedConnectedId(id)}
                     onSelectMetroJourney={handleSelectMetroJourney}
                     onStartTracking={handleStartTracking}
                     tariffRecord={tariffRecord}
@@ -1494,7 +1389,6 @@ export default function App() {
           )}
 
         <OfflineIndicator lang={lang} />
-      </div>
-    </APIProvider>
+    </div>
   );
 }

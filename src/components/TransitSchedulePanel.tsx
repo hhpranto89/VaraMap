@@ -1,21 +1,19 @@
 import { useMemo, useState } from 'react';
 import {
-  ArrowRight,
   Bus,
   CalendarClock,
   ChevronDown,
   ChevronUp,
   Clock,
-  Footprints,
-  Loader2,
+  ExternalLink,
   TrainFront,
 } from 'lucide-react';
+import { matchDirectoryBusesForTrip } from '../lib/dhakaBusDirectory';
 import { formatCurrency, formatNum, UI_COPY } from '../lib/i18n';
 import { buildScheduledDepartures, getTrafficLevelForTime } from '../lib/transitSchedule';
 import type {
   ConnectedJourney,
   FaresConfig,
-  GoogleTransitOption,
   Language,
   LocationPoint,
   MetroTripMatch,
@@ -28,12 +26,7 @@ interface TransitSchedulePanelProps {
   fares: FaresConfig;
   metroMatch: MetroTripMatch | null;
   connectedJourneys: ConnectedJourney[];
-  googleTransitOptions: GoogleTransitOption[];
-  isLoadingTransit: boolean;
-  selectedGoogleTransitId: string | null;
-  onSelectGoogleTransit?: (optionId: string) => void;
-  departureTime: Date | null;
-  onChangeDepartureTime?: (dt: Date | null) => void;
+  primaryDistanceKm?: number;
   lang: Language;
   currencySymbol: string;
   onSelectConnected?: (journeyId: string) => void;
@@ -58,18 +51,10 @@ function nextWeekdayDate(targetDay: number): Date {
   return d;
 }
 
-function formatClockIso(iso: string | undefined, lang: Language): string | null {
-  if (!iso) return null;
-  try {
-    return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-      timeZone: 'Asia/Dhaka',
-    }).format(new Date(iso));
-  } catch {
-    return null;
-  }
+function buildGoogleMapsTransitUrl(origin: LocationPoint, destination: LocationPoint): string {
+  const o = `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`;
+  const d = `${destination.lat.toFixed(6)},${destination.lng.toFixed(6)}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o)}&destination=${encodeURIComponent(d)}&travelmode=transit`;
 }
 
 export function TransitSchedulePanel({
@@ -78,45 +63,34 @@ export function TransitSchedulePanel({
   fares,
   metroMatch,
   connectedJourneys,
-  googleTransitOptions,
-  isLoadingTransit,
-  selectedGoogleTransitId,
-  onSelectGoogleTransit,
-  departureTime,
-  onChangeDepartureTime,
+  primaryDistanceKm = 0,
   lang,
   currencySymbol,
   onSelectConnected,
   defaultExpanded = false,
 }: TransitSchedulePanelProps) {
   const copy = UI_COPY[lang];
+  const [timeMode, setTimeMode] = useState<'now' | 'custom'>('now');
   const [pickerOpen, setPickerOpen] = useState(defaultExpanded);
-  const [customDate, setCustomDate] = useState(() => toDateInputValue(departureTime ?? new Date()));
-  const [customTime, setCustomTime] = useState(() => toTimeInputValue(departureTime ?? new Date()));
-  const [showAllLocal, setShowAllLocal] = useState(defaultExpanded);
-  const [expandedGoogleId, setExpandedGoogleId] = useState<string | null>(null);
-
-  const timeMode: 'now' | 'custom' = departureTime ? 'custom' : 'now';
+  const [customDate, setCustomDate] = useState(() => toDateInputValue(new Date()));
+  const [customTime, setCustomTime] = useState(() => toTimeInputValue(new Date()));
+  const [showAll, setShowAll] = useState(defaultExpanded);
+  const [showAllDirBuses, setShowAllDirBuses] = useState(false);
+  const [expandedBusName, setExpandedBusName] = useState<string | null>(null);
 
   const effectiveDate = useMemo(() => {
-    return departureTime ?? new Date();
-  }, [departureTime]);
-
-  const applyCustomDateTime = (nextDateStr: string, nextTimeStr: string) => {
-    setCustomDate(nextDateStr);
-    setCustomTime(nextTimeStr);
-    if (!onChangeDepartureTime) return;
-    const [y, m, d] = nextDateStr.split('-').map(Number);
-    const [hh, mm] = nextTimeStr.split(':').map(Number);
+    if (timeMode === 'now') return new Date();
+    const [y, m, d] = customDate.split('-').map(Number);
+    const [hh, mm] = customTime.split(':').map(Number);
     const dt = new Date();
     if (y && m && d) dt.setFullYear(y, m - 1, d);
     if (!Number.isNaN(hh) && !Number.isNaN(mm)) dt.setHours(hh, mm, 0, 0);
-    onChangeDepartureTime(dt);
-  };
+    return dt;
+  }, [timeMode, customDate, customTime]);
 
   const traffic = useMemo(() => getTrafficLevelForTime(effectiveDate), [effectiveDate]);
 
-  const localDepartures = useMemo(() => {
+  const departures = useMemo(() => {
     if (!origin || !destination) return [];
     return buildScheduledDepartures(
       origin,
@@ -129,9 +103,16 @@ export function TransitSchedulePanel({
     );
   }, [origin, destination, fares, metroMatch, connectedJourneys, effectiveDate, lang]);
 
+  const directoryMatches = useMemo(() => {
+    if (!origin || !destination) return [];
+    return matchDirectoryBusesForTrip(origin, destination, fares, primaryDistanceKm);
+  }, [origin, destination, fares, primaryDistanceKm]);
+
   if (!origin || !destination) return null;
 
-  const visibleLocalList = showAllLocal ? localDepartures : localDepartures.slice(0, 2);
+  const visibleList = showAll ? departures : departures.slice(0, 2);
+  const visibleDirBuses = showAllDirBuses ? directoryMatches : directoryMatches.slice(0, 4);
+  const gmapsUrl = buildGoogleMapsTransitUrl(origin, destination);
 
   const selectedDayLabel = new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
     weekday: 'short',
@@ -142,7 +123,7 @@ export function TransitSchedulePanel({
 
   return (
     <div className="overflow-hidden rounded-xl border border-[#DADCE0] bg-white">
-      {/* Compact Google Maps-style Leave Now / Depart At bar */}
+      {/* Compact Leave Now / Depart At bar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 bg-[#F8F9FA] px-2.5 py-2">
         <button
           type="button"
@@ -165,13 +146,12 @@ export function TransitSchedulePanel({
         </span>
       </div>
 
-      {/* Expandable Day & Time Picker */}
       {pickerOpen && (
         <div className="space-y-2 border-t border-[#ECEFF1] bg-[#FCFDFF] px-2.5 py-2">
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
-              onClick={() => onChangeDepartureTime?.(null)}
+              onClick={() => setTimeMode('now')}
               className={`min-h-[26px] rounded-full border px-2.5 text-[10px] font-semibold ${
                 timeMode === 'now'
                   ? 'border-[#1A73E8] bg-[#1A73E8] text-white'
@@ -182,7 +162,10 @@ export function TransitSchedulePanel({
             </button>
             <button
               type="button"
-              onClick={() => applyCustomDateTime(toDateInputValue(new Date()), customTime)}
+              onClick={() => {
+                setCustomDate(toDateInputValue(new Date()));
+                setTimeMode('custom');
+              }}
               className={`min-h-[26px] rounded-full border px-2.5 text-[10px] font-medium ${
                 timeMode === 'custom' && customDate === toDateInputValue(new Date())
                   ? 'border-[#0D6B53] bg-[#0D6B53] text-white'
@@ -193,14 +176,20 @@ export function TransitSchedulePanel({
             </button>
             <button
               type="button"
-              onClick={() => applyCustomDateTime(toDateInputValue(nextWeekdayDate(5)), customTime)}
+              onClick={() => {
+                setCustomDate(toDateInputValue(nextWeekdayDate(5)));
+                setTimeMode('custom');
+              }}
               className="min-h-[26px] rounded-full border border-[#DADCE0] bg-white px-2.5 text-[10px] font-medium text-[#3C4043] hover:bg-[#F1F3F4]"
             >
               {lang === 'bn' ? 'শুক্রবার' : 'Fri'}
             </button>
             <button
               type="button"
-              onClick={() => applyCustomDateTime(toDateInputValue(nextWeekdayDate(6)), customTime)}
+              onClick={() => {
+                setCustomDate(toDateInputValue(nextWeekdayDate(6)));
+                setTimeMode('custom');
+              }}
               className="min-h-[26px] rounded-full border border-[#DADCE0] bg-white px-2.5 text-[10px] font-medium text-[#3C4043] hover:bg-[#F1F3F4]"
             >
               {lang === 'bn' ? 'শনিবার' : 'Sat'}
@@ -211,14 +200,20 @@ export function TransitSchedulePanel({
             <input
               type="date"
               value={customDate}
-              onChange={(e) => applyCustomDateTime(e.target.value, customTime)}
+              onChange={(e) => {
+                setCustomDate(e.target.value);
+                setTimeMode('custom');
+              }}
               aria-label="Departure date"
               className="h-8 rounded-lg border border-[#DADCE0] bg-white px-2 text-[11px] font-medium text-[#111827] focus:border-[#1A73E8] focus:outline-none"
             />
             <input
               type="time"
               value={customTime}
-              onChange={(e) => applyCustomDateTime(customDate, e.target.value)}
+              onChange={(e) => {
+                setCustomTime(e.target.value);
+                setTimeMode('custom');
+              }}
               aria-label="Departure time"
               className="h-8 rounded-lg border border-[#DADCE0] bg-white px-2 text-[11px] font-medium text-[#111827] focus:border-[#1A73E8] focus:outline-none"
             />
@@ -226,221 +221,109 @@ export function TransitSchedulePanel({
         </div>
       )}
 
-      {/* LIVE Google Maps Transit Section */}
-      {isLoadingTransit ? (
-        <div className="flex items-center gap-2 border-t border-[#ECEFF1] bg-[#F8FAFF] px-3 py-2.5 text-[11px] font-medium text-[#174EA6]">
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-          <span>{copy.googleTransitLoading}</span>
-        </div>
-      ) : googleTransitOptions.length > 0 ? (
+      {/* Matched Dhaka Local Buses from bundled 156-bus open-source directory */}
+      {directoryMatches.length > 0 && (
         <div className="divide-y divide-[#ECEFF1] border-t border-[#ECEFF1]">
-          <div className="flex items-center justify-between bg-[#EEF4FF] px-3 py-1.5">
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-[#174EA6]">
+          <div className="flex items-center justify-between bg-[#F0FDF9] px-3 py-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-[#0D6B53]">
               <Bus className="h-3 w-3" />
-              {copy.googleTransitBadge}
+              {lang === 'bn'
+                ? `এই রুটের বাস (${formatNum(directoryMatches.length, lang)}টি)`
+                : `Matching Dhaka buses (${directoryMatches.length})`}
             </span>
-            <span className="text-[9px] font-medium text-[#3B5998]">
-              {copy.googleTransitFareEst}
+            <span className="text-[9px] font-medium text-[#047857]">
+              {lang === 'bn' ? 'সর্বোচ্চ জনপ্রতি ভাড়া' : 'Est. max/person'}
             </span>
           </div>
 
-          {googleTransitOptions.map((opt) => {
-            const isSelected = selectedGoogleTransitId === opt.id;
-            const isExpanded = expandedGoogleId === opt.id;
-            const depClock = formatClockIso(opt.departureTimeIso, lang);
-            const arrClock = formatClockIso(opt.arrivalTimeIso, lang);
-            const firstTransit = opt.steps.find((s) => s.travelMode === 'TRANSIT');
-            const lastTransit = [...opt.steps].reverse().find((s) => s.travelMode === 'TRANSIT');
-
+          {visibleDirBuses.map((item) => {
+            const isExpanded = expandedBusName === item.bus.en;
             return (
-              <div
-                key={opt.id}
-                className={isSelected ? 'bg-[#EBF3FF]' : 'bg-white'}
-              >
+              <div key={item.bus.en} className="bg-white">
                 <button
                   type="button"
-                  onClick={() => onSelectGoogleTransit?.(opt.id)}
-                  className="w-full px-3 py-2.5 text-left transition-colors hover:bg-[#F4F8FF]"
+                  onClick={() => setExpandedBusName(isExpanded ? null : item.bus.en)}
+                  className="w-full px-3 py-2 text-left transition-colors hover:bg-[#F8F9FA]"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      {/* Transit line pills (Google Maps style) */}
-                      <div className="flex flex-wrap items-center gap-1">
-                        {opt.steps.map((step, sIdx) => (
-                          <div key={`${opt.id}-st-${sIdx}`} className="flex items-center gap-0.5">
-                            {sIdx > 0 && (
-                              <ArrowRight className="h-2.5 w-2.5 text-[#9AA0A6]" aria-hidden="true" />
-                            )}
-                            {step.travelMode === 'WALKING' ? (
-                              <span className="inline-flex items-center gap-0.5 rounded bg-[#F1F3F4] px-1.5 py-0.5 text-[10px] font-medium text-[#3C4043]">
-                                <Footprints className="h-2.5 w-2.5" aria-hidden="true" />
-                                {formatNum(step.durationMin, lang)}
-                              </span>
-                            ) : (
-                              <span
-                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold shadow-xs"
-                                style={{
-                                  backgroundColor: step.color,
-                                  color: step.textColor,
-                                }}
-                              >
-                                {step.isMetro ? (
-                                  <TrainFront className="h-2.5 w-2.5 shrink-0" />
-                                ) : (
-                                  <Bus className="h-2.5 w-2.5 shrink-0" />
-                                )}
-                                <span className="truncate max-w-[140px]">
-                                  {step.lineShortName && step.lineName && step.lineShortName !== step.lineName
-                                    ? `${step.lineShortName} · ${step.lineName}`
-                                    : step.lineName ?? step.lineShortName ?? (step.isMetro ? 'MRT' : 'Bus')}
-                                </span>
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Real Google departure -> arrival stops */}
-                      {firstTransit && (firstTransit.departureStop || lastTransit?.arrivalStop) && (
-                        <div className="mt-1 truncate text-[11px] font-medium text-[#111827]">
-                          {firstTransit.departureStop ?? '—'} → {lastTransit?.arrivalStop ?? '—'}
-                        </div>
-                      )}
-
-                      {/* Live schedule times + duration + transfer count */}
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#3C4043] tabular-nums">
-                        {depClock && arrClock && (
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#174EA6]">
-                            <Clock className="h-2.5 w-2.5" />
-                            {depClock} – {arrClock}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
+                          style={{ backgroundColor: item.isAc ? '#1D4ED8' : '#0D6B53' }}
+                        >
+                          <Bus className="h-2.5 w-2.5 shrink-0" />
+                          <span>{lang === 'bn' ? item.bus.bn : item.bus.en}</span>
+                        </span>
+                        {item.bus.svc && (
+                          <span className="truncate rounded bg-[#F1F3F4] px-1.5 py-0.5 text-[9px] text-[#3C4043]">
+                            {item.bus.svc}
                           </span>
                         )}
-                        <span>
-                          {formatNum(opt.totalDistanceKm, lang, 1)} {copy.distanceUnit} ·{' '}
-                          {formatNum(opt.totalDurationMin, lang)} {copy.minUnit}
-                        </span>
-                        <span className="text-[#5F6368]">
-                          ·{' '}
-                          {opt.transfers === 0
-                            ? copy.googleTransitDirect
-                            : `${formatNum(opt.transfers, lang)} ${
-                                opt.transfers === 1
-                                  ? copy.googleTransitTransfer
-                                  : copy.googleTransitTransfers
-                              }`}
-                        </span>
                       </div>
-
-                      {firstTransit?.headwayMin && (
-                        <div className="mt-0.5 text-[10px] text-[#0D6B53]">
-                          {copy.googleTransitEvery} {formatNum(firstTransit.headwayMin, lang)}{' '}
-                          {copy.minUnit}
-                        </div>
-                      )}
+                      <div className="mt-0.5 truncate text-[11px] font-medium text-[#111827]">
+                        {item.fromStop} → {item.toStop}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[#5F6368] tabular-nums">
+                        {formatNum(item.stopCount, lang)}{' '}
+                        {lang === 'bn' ? 'টি স্টপেজ' : 'stops'} ·{' '}
+                        {lang === 'bn' ? 'প্রতি ১০–১৫ মিনিটে' : 'Est. every 10–15 min'}
+                      </div>
                     </div>
-
                     <div className="shrink-0 text-right">
                       <div className="font-mono text-sm font-bold leading-none text-[#111827] tabular-nums">
-                        {formatCurrency(opt.totalFare, currencySymbol, lang)}
+                        {formatCurrency(item.estimatedFare, currencySymbol, lang)}
                       </div>
                       <div className="mt-0.5 text-[9px] text-[#5F6368]">{copy.perPersonFare}</div>
                     </div>
                   </div>
                 </button>
 
-                {/* Expandable step-by-step Google Maps stop list */}
-                <div className="border-t border-[#E6ECF5] px-3 py-1">
-                  <button
-                    type="button"
-                    onClick={() => setExpandedGoogleId(isExpanded ? null : opt.id)}
-                    className="flex min-h-[26px] w-full items-center justify-between text-[10px] font-semibold text-[#1A73E8]"
-                  >
-                    <span>
-                      {isExpanded ? copy.hideBreakdown : copy.segmentBreakdown} (
-                      {formatNum(opt.steps.length, lang)})
-                    </span>
-                    {isExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-
-                  {isExpanded && (
-                    <ol className="space-y-2 pb-2 pt-0.5 text-[11px]">
-                      {opt.steps.map((step, i) => (
-                        <li key={i} className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 items-start gap-2">
-                            <span
-                              className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: step.color }}
-                            />
-                            <div className="min-w-0">
-                              <div className="font-semibold text-[#111827]">
-                                {step.travelMode === 'WALKING'
-                                  ? `${copy.googleTransitWalk} · ${formatNum(step.durationMin, lang)} ${copy.minUnit}`
-                                  : step.lineName ?? step.lineShortName ?? 'Bus'}
-                                {step.agencyName ? (
-                                  <span className="ml-1 font-normal text-[#5F6368]">
-                                    ({step.agencyName})
-                                  </span>
-                                ) : null}
-                              </div>
-                              {step.travelMode === 'TRANSIT' && (
-                                <>
-                                  <div className="text-[10px] text-[#3C4043]">
-                                    {step.departureStop ?? '—'} → {step.arrivalStop ?? '—'}
-                                  </div>
-                                  <div className="text-[10px] text-[#70757A] tabular-nums">
-                                    {step.stopCount > 0 && (
-                                      <>
-                                        {formatNum(step.stopCount, lang)} {copy.googleTransitStops} ·{' '}
-                                      </>
-                                    )}
-                                    {formatNum(step.distanceKm, lang, 1)} {copy.distanceUnit} ·{' '}
-                                    {formatNum(step.durationMin, lang)} {copy.minUnit}
-                                    {step.headsign ? ` · ${step.headsign}` : ''}
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                          <div className="shrink-0 text-right font-mono text-[10px] font-semibold text-[#111827] tabular-nums">
-                            {step.fare === 0
-                              ? lang === 'bn'
-                                ? 'ফ্রি'
-                                : 'Free'
-                              : formatCurrency(step.fare, currencySymbol, lang)}
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                </div>
+                {isExpanded && (
+                  <div className="border-t border-[#F1F3F4] bg-[#F8FAFC] px-3 py-2 text-[10px] text-[#3C4043]">
+                    <div className="font-semibold text-[#0D6B53]">
+                      {lang === 'bn'
+                        ? `${item.bus.en} — স্টপেজ তালিকা:`
+                        : `${item.bus.bn} — Stop sequence:`}
+                    </div>
+                    <p className="mt-0.5 leading-relaxed">
+                      {item.stopsBetween.join(' → ')}
+                    </p>
+                  </div>
+                )}
               </div>
             );
           })}
-        </div>
-      ) : (
-        <div className="border-t border-[#ECEFF1] bg-[#F8FAFC] px-3 py-2 text-[10px] text-[#5F6368]">
-          {copy.googleTransitEmptyNote}
+
+          {directoryMatches.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllDirBuses((s) => !s)}
+              className="flex min-h-[28px] w-full items-center justify-center gap-1 bg-[#F8F9FA] text-[10px] font-semibold text-[#0D6B53]"
+            >
+              <span>
+                {showAllDirBuses
+                  ? lang === 'bn'
+                    ? 'কম বাস দেখুন'
+                    : 'Show fewer buses'
+                  : lang === 'bn'
+                    ? `আরও ${formatNum(directoryMatches.length - 4, lang)}টি বাস দেখুন`
+                    : `Show ${directoryMatches.length - 4} more buses`}
+              </span>
+              {showAllDirBuses ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+          )}
         </div>
       )}
 
-      {/* Local VMdata.json Chart Schedules (Supplement / Fallback) */}
-      <div className="divide-y divide-[#ECEFF1] border-t border-[#ECEFF1]">
-        {googleTransitOptions.length > 0 && localDepartures.length > 0 && (
-          <div className="bg-[#F8F9FA] px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#5F6368]">
-            {copy.googleTransitLocalHeading}
-          </div>
-        )}
-
-        {localDepartures.length === 0 ? (
-          googleTransitOptions.length === 0 && (
-            <div className="px-3 py-2.5 text-[11px] text-[#5F6368]">{copy.schedNoMatches}</div>
-          )
-        ) : (
-          visibleLocalList.map((item) => {
+      {/* Scheduled Metro / Chart Corridors */}
+      {departures.length > 0 && (
+        <div className="divide-y divide-[#ECEFF1] border-t border-[#ECEFF1]">
+          {visibleList.map((item) => {
             const isMetro = item.mode === 'metro';
             return (
               <button
@@ -531,28 +414,49 @@ export function TransitSchedulePanel({
                 </div>
               </button>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
 
-      {localDepartures.length > 2 && (
+      {departures.length === 0 && directoryMatches.length === 0 && (
+        <div className="border-t border-[#ECEFF1] px-3 py-2.5 text-[11px] text-[#5F6368]">
+          {copy.schedNoMatches}
+        </div>
+      )}
+
+      {departures.length > 2 && (
         <button
           type="button"
-          onClick={() => setShowAllLocal((s) => !s)}
+          onClick={() => setShowAll((s) => !s)}
           className="flex min-h-[30px] w-full items-center justify-center gap-1 border-t border-[#ECEFF1] bg-[#F8F9FA] text-[11px] font-medium text-[#1A73E8]"
         >
           <span>
-            {showAllLocal
+            {showAll
               ? lang === 'bn'
                 ? 'কম দেখুন'
                 : 'Show less'
               : lang === 'bn'
-                ? `আরও ${formatNum(localDepartures.length - 2, lang)}টি রুট দেখুন`
-                : `Show ${localDepartures.length - 2} more`}
+                ? `আরও ${formatNum(departures.length - 2, lang)}টি রুট দেখুন`
+                : `Show ${departures.length - 2} more`}
           </span>
-          {showAllLocal ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          {showAll ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
         </button>
       )}
+
+      {/* 100% Free external deep-link to Google Maps Transit (no API key or billing needed!) */}
+      <a
+        href={gmapsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex min-h-[34px] items-center justify-center gap-1.5 border-t border-[#ECEFF1] bg-[#EFF6FF] px-3 text-[11px] font-semibold text-[#174EA6] transition-colors hover:bg-[#DBEAFE]"
+      >
+        <ExternalLink className="h-3 w-3 shrink-0" />
+        <span>
+          {lang === 'bn'
+            ? 'Google Maps অ্যাপে লাইভ বাস ও সময় দেখুন'
+            : 'Open live transit in Google Maps'}
+        </span>
+      </a>
     </div>
   );
 }

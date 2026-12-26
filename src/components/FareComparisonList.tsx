@@ -17,7 +17,6 @@ import type {
   CalculatedVehicleFare,
   ConnectedJourney,
   FeederChoice,
-  GoogleTransitOption,
   Language,
   LocationPoint,
   MetroTripMatch,
@@ -30,12 +29,6 @@ import { VehicleIcon } from './VehicleIcon';
 interface FareComparisonListProps {
   items: CalculatedVehicleFare[];
   connectedJourneys: ConnectedJourney[];
-  googleTransitOptions: GoogleTransitOption[];
-  isLoadingTransit: boolean;
-  selectedGoogleTransitId: string | null;
-  onSelectGoogleTransit: (optionId: string) => void;
-  transitDepartureTime: Date | null;
-  onChangeTransitDepartureTime: (dt: Date | null) => void;
   origin?: LocationPoint | null;
   destination?: LocationPoint | null;
   metroMatch: MetroTripMatch | null;
@@ -62,12 +55,6 @@ type FilterTab = 'all' | 'schedule' | 'connected' | 'split' | VehicleCategory;
 export function FareComparisonList({
   items,
   connectedJourneys,
-  googleTransitOptions,
-  isLoadingTransit,
-  selectedGoogleTransitId,
-  onSelectGoogleTransit,
-  transitDepartureTime,
-  onChangeTransitDepartureTime,
   origin = null,
   destination = null,
   metroMatch,
@@ -205,12 +192,7 @@ export function FareComparisonList({
           fares={tariffRecord.data}
           metroMatch={metroMatch}
           connectedJourneys={connectedJourneys}
-          googleTransitOptions={googleTransitOptions}
-          isLoadingTransit={isLoadingTransit}
-          selectedGoogleTransitId={selectedGoogleTransitId}
-          onSelectGoogleTransit={onSelectGoogleTransit}
-          departureTime={transitDepartureTime}
-          onChangeDepartureTime={onChangeTransitDepartureTime}
+          primaryDistanceKm={primaryDistanceKm}
           lang={lang}
           currencySymbol={currencySymbol}
           onSelectConnected={onSelectConnected}

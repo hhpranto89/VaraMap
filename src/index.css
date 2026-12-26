@@ -63,3 +63,17 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.leaflet-container {
+  z-index: 0;
+  font-family: inherit;
+  background-color: #e8eef0;
+}
+
+.leaflet-control-attribution {
+  font-size: 9px !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  padding: 1px 5px !important;
+  border-radius: 4px !important;
+}
+

@@ -1,4 +1,6 @@
-import { ArrowRight, Bus } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowRight, Bus, ChevronDown, ChevronUp, Search } from 'lucide-react';
+import { DHAKA_LOCAL_BUSES, searchDirectoryBuses } from '../lib/dhakaBusDirectory';
 import { formatCurrency, formatNum, UI_COPY } from '../lib/i18n';
 import type { BusRoute, FaresConfig, Language, LocationPoint } from '../types/fares';
 
@@ -11,6 +13,15 @@ interface BusRoutesViewProps {
 export function BusRoutesView({ fares, lang, onLoadRouteOnMap }: BusRoutesViewProps) {
   const copy = UI_COPY[lang];
   const sym = fares.currencySymbol || '৳';
+  const [busQuery, setBusQuery] = useState('');
+  const [expandedBusKey, setExpandedBusKey] = useState<string | null>(null);
+  const [showAllDir, setShowAllDir] = useState(false);
+
+  const filteredDirectory = useMemo(() => searchDirectoryBuses(busQuery), [busQuery]);
+  const visibleDirectory =
+    showAllDir || busQuery.trim().length > 0
+      ? filteredDirectory
+      : filteredDirectory.slice(0, 24);
 
   const handleLoad = (route: BusRoute) => {
     if (route.stops.length < 2) return;
@@ -33,8 +44,8 @@ export function BusRoutesView({ fares, lang, onLoadRouteOnMap }: BusRoutesViewPr
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
-      <div className="mb-6">
+    <div className="mx-auto max-w-5xl space-y-8 px-4 py-6 sm:px-6">
+      <div>
         <h1 className="text-2xl font-bold tracking-tight text-[#111827]">
           {copy.busRoutesHeading}
         </h1>
@@ -50,7 +61,118 @@ export function BusRoutesView({ fares, lang, onLoadRouteOnMap }: BusRoutesViewPr
         </div>
       </div>
 
+      {/* Searchable 156 Dhaka Local Bus Directory */}
+      <section className="space-y-3 rounded-2xl border border-[#C6DCD4] bg-[#F2F8F6] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-[#064E3B]">
+              {lang === 'bn'
+                ? `ঢাকার সকল লোকাল বাসের তালিকা (${formatNum(DHAKA_LOCAL_BUSES.length, lang)}টি)`
+                : `Dhaka Local Bus Directory (${DHAKA_LOCAL_BUSES.length} buses)`}
+            </h2>
+            <p className="text-xs text-[#047857]">
+              {lang === 'bn'
+                ? 'বাসের নাম (বাংলা/ইংরেজি) অথবা যেকোনো স্টপেজ লিখে খুঁজুন (যেমন: Mirpur 10, Farmgate, Uttara)।'
+                : 'Search by bus name (Bangla/English) or any stop (e.g., Mirpur 10, Farmgate, Uttara).'}
+            </p>
+          </div>
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5F6368]" />
+          <input
+            type="text"
+            value={busQuery}
+            onChange={(e) => setBusQuery(e.target.value)}
+            placeholder={
+              lang === 'bn'
+                ? 'বাস বা স্টপেজ খুঁজুন… (যেমন: আছিম, মিরপুর ১০, Farmgate)'
+                : 'Search bus or stop… (e.g., Achim, Mirpur 10, Farmgate)'
+            }
+            className="h-10 w-full rounded-xl border border-[#B7D3C9] bg-white pl-9 pr-3 text-sm text-[#111827] placeholder:text-[#6B7280] focus:border-[#0D6B53] focus:outline-none focus:ring-2 focus:ring-[#0D6B53]/15"
+          />
+        </div>
+
+        {filteredDirectory.length === 0 ? (
+          <div className="rounded-xl bg-white p-4 text-center text-xs text-[#5F6368]">
+            {lang === 'bn' ? 'কোনো বাস মেলেনি।' : 'No matching buses found.'}
+          </div>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {visibleDirectory.map((bus, idx) => {
+              const key = `${bus.en}-${idx}`;
+              const isExpanded = expandedBusKey === key;
+              return (
+                <div
+                  key={key}
+                  className="overflow-hidden rounded-xl border border-[#DCE6E2] bg-white"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedBusKey(isExpanded ? null : key)}
+                    className="flex w-full items-start justify-between gap-2 px-3 py-2.5 text-left hover:bg-[#F8FAFC]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-semibold text-[#111827]">
+                          {lang === 'bn' ? bus.bn : bus.en}
+                        </span>
+                        <span className="text-[11px] text-[#6B7280]">
+                          ({lang === 'bn' ? bus.en : bus.bn})
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-[#3C4043]">
+                        {bus.stops[0]} → {bus.stops[bus.stops.length - 1]}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[#5F6368]">
+                        {formatNum(bus.stops.length, lang)} {copy.stopsCount}
+                        {bus.svc ? ` · ${bus.svc}` : ''}
+                      </div>
+                    </div>
+                    {isExpanded ? (
+                      <ChevronUp className="mt-1 h-4 w-4 shrink-0 text-[#5F6368]" />
+                    ) : (
+                      <ChevronDown className="mt-1 h-4 w-4 shrink-0 text-[#5F6368]" />
+                    )}
+                  </button>
+                  {isExpanded && (
+                    <div className="border-t border-[#ECEFF1] bg-[#F8FAFC] px-3 py-2 text-[11px] leading-relaxed text-[#374151]">
+                      {bus.stops.join(' → ')}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {!busQuery.trim() && filteredDirectory.length > 24 && (
+          <button
+            type="button"
+            onClick={() => setShowAllDir((s) => !s)}
+            className="flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-[#B7D3C9] bg-white text-xs font-semibold text-[#0D6B53] hover:bg-[#ECFDF5]"
+          >
+            <span>
+              {showAllDir
+                ? lang === 'bn'
+                  ? 'কম দেখুন'
+                  : 'Show fewer'
+                : lang === 'bn'
+                  ? `সব ${formatNum(filteredDirectory.length, lang)}টি বাস দেখুন`
+                  : `Show all ${filteredDirectory.length} buses`}
+            </span>
+            {showAllDir ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        )}
+      </section>
+
+      {/* Official stop-to-stop fare chart corridors from VMdata.json */}
       <div className="space-y-4">
+        <h2 className="text-base font-bold text-[#111827]">
+          {lang === 'bn'
+            ? 'স্টপ-টু-স্টপ ভাড়ার চার্ট (VMdata.json)'
+            : 'Stop-to-stop fare charts (VMdata.json)'}
+        </h2>
         {fares.busRoutes.map((route) => {
           const totalKm = route.stops[route.stops.length - 1]?.kmFromStart ?? 0;
           const totalFare = route.stops[route.stops.length - 1]?.fareFromStart ?? 0;
